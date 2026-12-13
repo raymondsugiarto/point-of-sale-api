@@ -1,0 +1,32 @@
+version: "3.7"
+services:
+  brewflow-api:
+    container_name: brewflow-api
+    hostname: brewflow-api
+    image: ghcr.io/${IMAGE_OWNER:-raymondsugiarto}/brewflow-api:latest
+    ports:
+      - "3061:3061"
+    environment:
+      CONFIG_PATH: /config/resources
+      SERVER_REST_ENV: production
+      SERVER_REST_HOST: 0.0.0.0
+      SERVER_REST_PORT: 3061
+      # Browser calls /api on the UI's own origin (the UI proxies to this container), so no CORS origin is needed.
+      SERVER_JWT_SECRETKEY: ${SERVER_JWT_SECRETKEY:?Set SERVER_JWT_SECRETKEY (32+ random chars) in the Portainer stack}
+      SERVER_JWT_TTL: ${SERVER_JWT_TTL:-24h}
+      DATABASE_MAIN_HOST: ${DATABASE_MAIN_HOST:-postgres}
+      DATABASE_MAIN_PORT: ${DATABASE_MAIN_PORT:-5432}
+      DATABASE_MAIN_USERNAME: ${DATABASE_MAIN_USERNAME:-brewflow}
+      DATABASE_MAIN_PASSWORD: ${DATABASE_MAIN_PASSWORD:?Set DATABASE_MAIN_PASSWORD in the Portainer stack}
+      DATABASE_MAIN_DBNAME: ${DATABASE_MAIN_DBNAME:-brewflow}
+      DATABASE_MAIN_AUTOMIGRATE: ${DATABASE_MAIN_AUTOMIGRATE:-true}
+      LOGGER_LEVEL: ${LOGGER_LEVEL:-info}
+      LOGGER_FORMAT: ${LOGGER_FORMAT:-json}
+    # No healthcheck: the distroless runtime image has no shell, wget or curl.
+    restart: unless-stopped
+    networks:
+      - platform
+
+networks:
+  platform:
+    external: true

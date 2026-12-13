@@ -1,0 +1,22 @@
+# Local values (per machine). Template: config/example/.
+# Any key can be overridden by env: server.rest.port -> SERVER_REST_PORT.
+server:
+  rest:
+    name: point-of-sale-api
+    env: development # development | staging | production
+    host:
+    port: 3061
+    readTimeout: 10s
+    writeTimeout: 10s
+    idleTimeout: 60s
+    shutdownTimeout: 15s
+    bodyLimitBytes: 4194304
+    corsOrigins:
+      - http://localhost:3060
+  jwt:
+    secretKey: change-me # override with SERVER_JWT_SECRETKEY; required (32+ chars) in production
+    ttl: 24h
+  argon2: # OWASP 2024 baseline
+    memoryKiB: 65536
+    iterations: 2
+    parallelism: 1

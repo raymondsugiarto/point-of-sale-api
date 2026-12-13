@@ -1,0 +1,13 @@
+# Template. Copy to config/resources/ and edit per machine.
+# Secrets are set by env, e.g. DATABASE_MAIN_PASSWORD=...
+database:
+  main:
+    host: localhost
+    port: 5432
+    username: postgres
+    password: postgres
+    dbname: point_of_sale
+    schema: public
+    sslMode: disable
+    logLevel: warn # silent | error | warn | info
+    autoMigrate: true
