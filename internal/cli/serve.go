@@ -58,6 +58,7 @@ func serve(ctx context.Context) error {
 		return err
 	}
 	defer flushSentry()
+	log.Info("sentry", "enabled", cfg.Server.Sentry.DSN != "", "env", cfg.Server.Rest.Env)
 
 	db, err := database.Open(cfg.Database.Main)
 	if err != nil {
