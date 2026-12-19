@@ -26,6 +26,7 @@ import (
 	"github.com/raymondsugiarto/point-of-sale-api/internal/module/organization"
 	"github.com/raymondsugiarto/point-of-sale-api/internal/module/payroll"
 	"github.com/raymondsugiarto/point-of-sale-api/internal/module/reward"
+	"github.com/raymondsugiarto/point-of-sale-api/internal/module/signup"
 	"github.com/raymondsugiarto/point-of-sale-api/internal/module/stocksession"
 	"github.com/raymondsugiarto/point-of-sale-api/internal/module/user"
 	"github.com/raymondsugiarto/point-of-sale-api/internal/module/variant"
@@ -89,6 +90,7 @@ func serve(ctx context.Context) error {
 		organization.NewHandler(organization.NewService(orgRepo), resolver, guard),
 		user.NewHandler(user.NewService(userRepo, hasher), guard),
 		customer.NewHandler(customerSvc, issuer, guard),
+		signup.NewHandler(signup.NewService(signup.NewRepository(db), hasher)),
 		access.NewHandler(accessSvc, guard),
 		activitylog.NewHandler(activitylog.NewService(activitylog.NewRepository(db)), guard),
 		itemcategory.NewHandler(itemcategory.NewService(itemcategory.NewRepository(db)), guard),

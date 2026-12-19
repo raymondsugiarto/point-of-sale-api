@@ -117,7 +117,7 @@ func LoginUsernames(raw string) []string {
 	} else if p, err := NormalizePhone(raw); err == nil {
 		names = append(names, PhoneUsername(p), p)
 	}
-	names = append(names, raw)
+	names = append(names, raw, strings.ToLower(raw)) // usernames are stored lower-case
 	out := names[:0]
 	seen := make(map[string]bool, len(names))
 	for _, n := range names {
