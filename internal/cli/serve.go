@@ -31,6 +31,7 @@ import (
 	"github.com/raymondsugiarto/point-of-sale-api/internal/module/user"
 	"github.com/raymondsugiarto/point-of-sale-api/internal/module/variant"
 	"github.com/raymondsugiarto/point-of-sale-api/internal/password"
+	"github.com/raymondsugiarto/point-of-sale-api/internal/sentryx"
 )
 
 func newServeCmd() *cobra.Command {
@@ -51,6 +52,12 @@ func serve(ctx context.Context) error {
 		return err
 	}
 	log := logger.New(cfg.Logger.Level, cfg.Logger.Format)
+
+	flushSentry, err := sentryx.Init(cfg.Server.Sentry, cfg.Server.Rest.Env)
+	if err != nil {
+		return err
+	}
+	defer flushSentry()
 
 	db, err := database.Open(cfg.Database.Main)
 	if err != nil {

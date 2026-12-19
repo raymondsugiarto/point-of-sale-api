@@ -64,6 +64,9 @@ func Load() (Config, error) {
 	// 12-factor aliases for the listen address.
 	_ = v.BindEnv("server.rest.port", "SERVER_REST_PORT", "PORT")
 	_ = v.BindEnv("server.rest.host", "SERVER_REST_HOST", "HOST")
+	_ = v.BindEnv("server.sentry.dsn", "SERVER_SENTRY_DSN", "SENTRY_DSN")
+	_ = v.BindEnv("server.sentry.release", "SERVER_SENTRY_RELEASE", "SENTRY_RELEASE")
+	_ = v.BindEnv("server.sentry.tracesSampleRate", "SERVER_SENTRY_TRACESSAMPLERATE", "SENTRY_TRACES_SAMPLE_RATE")
 
 	var cfg Config
 	if err := v.Unmarshal(&cfg); err != nil {
