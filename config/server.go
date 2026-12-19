@@ -7,6 +7,7 @@ type ServerList struct {
 	Rest   Server
 	JWT    JWTConfig
 	Argon2 Argon2Config
+	Sentry Sentry
 }
 
 // Server is the HTTP listener (server.rest.*). Env override example: SERVER_REST_PORT=9090.
@@ -40,4 +41,12 @@ type Argon2Config struct {
 	MemoryKiB   uint32 `mapstructure:"memoryKiB"`
 	Iterations  uint32 `mapstructure:"iterations"`
 	Parallelism uint8  `mapstructure:"parallelism"`
+}
+
+// Sentry configures error reporting (server.sentry.*). Leave DSN empty to disable.
+// The DSN is set by env (SENTRY_DSN or SERVER_SENTRY_DSN), never committed.
+type Sentry struct {
+	DSN              string  `mapstructure:"dsn"`
+	Release          string  `mapstructure:"release"`
+	TracesSampleRate float64 `mapstructure:"tracesSampleRate"`
 }

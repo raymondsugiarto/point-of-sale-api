@@ -10,6 +10,7 @@ import (
 
 	"github.com/raymondsugiarto/point-of-sale-api/internal/apperror"
 	"github.com/raymondsugiarto/point-of-sale-api/internal/response"
+	"github.com/raymondsugiarto/point-of-sale-api/internal/sentryx"
 )
 
 // errorHandler is the single place errors become HTTP responses.
@@ -36,6 +37,7 @@ func errorHandler(log *slog.Logger) fiber.ErrorHandler {
 		if appErr.Status >= fiber.StatusInternalServerError {
 			log.ErrorContext(c.Context(), "request failed",
 				"request_id", rid, "method", c.Method(), "path", c.Path(), "error", err)
+			sentryx.CaptureException(c, err)
 		}
 		return response.Error(c, appErr)
 	}

@@ -3,6 +3,7 @@ module github.com/raymondsugiarto/point-of-sale-api
 go 1.26.1
 
 require (
+	github.com/getsentry/sentry-go v0.50.1
 	github.com/go-playground/validator/v10 v10.30.5
 	github.com/gofiber/fiber/v3 v3.6.1
 	github.com/golang-jwt/jwt/v5 v5.3.1

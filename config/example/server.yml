@@ -20,3 +20,7 @@ server:
     memoryKiB: 65536
     iterations: 2
     parallelism: 1
+  sentry: # error reporting; empty dsn disables it
+    dsn: # set via SENTRY_DSN, never commit it
+    release:
+    tracesSampleRate: 0.1 # 1.0 captures every transaction; keep low in production

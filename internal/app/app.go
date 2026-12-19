@@ -14,6 +14,7 @@ import (
 	"github.com/gofiber/fiber/v3/middleware/requestid"
 
 	"github.com/raymondsugiarto/point-of-sale-api/config"
+	"github.com/raymondsugiarto/point-of-sale-api/internal/sentryx"
 	"github.com/raymondsugiarto/point-of-sale-api/internal/validator"
 )
 
@@ -47,6 +48,7 @@ func New(cfg config.Config, log *slog.Logger, health *Health, modules ...Module)
 	//   accessLog -> wraps recover, so panicking requests are still logged with their final status
 	//   recover   -> turns panics into errors handled by errorHandler
 	f.Use(requestid.New())
+	f.Use(sentryx.Middleware())
 	f.Use(accessLog(log))
 	f.Use(recover.New(recover.Config{EnableStackTrace: !rest.IsProduction()}))
 	f.Use(helmet.New())
