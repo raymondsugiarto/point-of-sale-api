@@ -131,7 +131,7 @@ func (s *Service) lines(ctx context.Context, organizationID string, in []OrderLi
 			return nil, fieldError("items", "every item must be an active item of this organization")
 		}
 		var variantName string
-		price := ref.Price
+		price, commission := ref.Price, ref.Commission
 		switch options := variants[ref.ID]; {
 		case len(options) > 0 && l.VariantID == "":
 			return nil, fieldError("items", "choose a variant for "+ref.Name)
@@ -142,12 +142,15 @@ func (s *Service) lines(ctx context.Context, organizationID string, in []OrderLi
 			}
 			variantName = v.Name
 			price += v.ExtraPrice
+			if v.Commission != nil {
+				commission = *v.Commission
+			}
 		case l.VariantID != "":
 			return nil, fieldError("items", ref.Name+" has no variants")
 		}
 		items = append(items, Item{
 			ID: uuid.NewString(), OrganizationID: organizationID, ItemID: ref.ID, ItemName: ref.Name,
-			VariantID: l.VariantID, VariantName: variantName, Qty: l.Qty, Points: ref.PointsEarned * l.Qty, Price: price, CostPrice: ref.CostPrice, Commission: ref.Commission,
+			VariantID: l.VariantID, VariantName: variantName, Qty: l.Qty, Points: ref.PointsEarned * l.Qty, Price: price, CostPrice: ref.CostPrice, Commission: commission,
 			Subtotal: price * int64(l.Qty), CreatedAt: &now, UpdatedAt: &now,
 		})
 	}

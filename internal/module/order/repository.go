@@ -140,7 +140,7 @@ func (r *repository) ItemVariants(ctx context.Context, organizationID string, it
 	var refs []VariantRef
 	err := r.db.WithContext(ctx).Table("item_variant iv").
 		Joins("JOIN variant v ON v.id = iv.variant_id AND v.deleted_at IS NULL").
-		Select("iv.item_id, v.id, v.name, COALESCE(iv.extra_price, 0) AS extra_price").
+		Select("iv.item_id, v.id, v.name, COALESCE(iv.extra_price, 0) AS extra_price, iv.commission").
 		Where("iv.organization_id = ? AND iv.item_id IN ? AND iv.deleted_at IS NULL AND v.is_active = ?", organizationID, itemIDs, true).
 		Scan(&refs).Error
 	if err != nil {

@@ -108,8 +108,9 @@ func attachVariants(tx *gorm.DB, rows []Row) error {
 		Name       string `gorm:"column:name"`
 		IsActive   bool   `gorm:"column:is_active"`
 		ExtraPrice int64  `gorm:"column:extra_price"`
+		Commission *int64 `gorm:"column:commission"`
 	}
-	err := tx.Raw(`SELECT iv.item_id, v.id, v.name, COALESCE(v.is_active, false) AS is_active, COALESCE(iv.extra_price, 0) AS extra_price
+	err := tx.Raw(`SELECT iv.item_id, v.id, v.name, COALESCE(v.is_active, false) AS is_active, COALESCE(iv.extra_price, 0) AS extra_price, iv.commission
 		FROM item_variant iv
 		JOIN variant v ON v.id = iv.variant_id AND v.deleted_at IS NULL
 		WHERE iv.item_id IN ? AND iv.deleted_at IS NULL
@@ -119,7 +120,7 @@ func attachVariants(tx *gorm.DB, rows []Row) error {
 	}
 	for _, l := range links {
 		i := index[l.ItemID]
-		rows[i].Variants = append(rows[i].Variants, VariantRef{ID: l.ID, Name: l.Name, IsActive: l.IsActive, ExtraPrice: l.ExtraPrice})
+		rows[i].Variants = append(rows[i].Variants, VariantRef{ID: l.ID, Name: l.Name, IsActive: l.IsActive, ExtraPrice: l.ExtraPrice, Commission: l.Commission})
 	}
 	return nil
 }
@@ -130,9 +131,11 @@ func attachVariants(tx *gorm.DB, rows []Row) error {
 // the organization (ErrVariantNotFound).
 func syncVariants(tx *gorm.DB, it Item, wanted []ItemVariantInput, now time.Time) (before, after string, err error) {
 	want := make(map[string]int64, len(wanted))
+	wantComm := make(map[string]*int64, len(wanted))
 	ids := make([]string, 0, len(wanted))
 	for _, w := range wanted {
 		want[w.VariantID] = w.ExtraPrice
+		wantComm[w.VariantID] = w.Commission
 		ids = append(ids, w.VariantID)
 	}
 	var found []VariantRef
@@ -152,8 +155,9 @@ func syncVariants(tx *gorm.DB, it Item, wanted []ItemVariantInput, now time.Time
 		VariantID  string `gorm:"column:variant_id"`
 		Name       string `gorm:"column:name"`
 		ExtraPrice int64  `gorm:"column:extra_price"`
+		Commission *int64 `gorm:"column:commission"`
 	}
-	err = tx.Raw(`SELECT iv.id AS link_id, iv.variant_id, COALESCE(v.name, '') AS name, COALESCE(iv.extra_price, 0) AS extra_price
+	err = tx.Raw(`SELECT iv.id AS link_id, iv.variant_id, COALESCE(v.name, '') AS name, COALESCE(iv.extra_price, 0) AS extra_price, iv.commission
 		FROM item_variant iv LEFT JOIN variant v ON v.id = iv.variant_id AND v.deleted_at IS NULL
 		WHERE iv.item_id = ? AND iv.deleted_at IS NULL ORDER BY v.name ASC`, it.ID).Scan(&current).Error
 	if err != nil {
@@ -169,9 +173,9 @@ func syncVariants(tx *gorm.DB, it Item, wanted []ItemVariantInput, now time.Time
 		case !kept:
 			err = tx.Table("item_variant").Where("id = ?", c.LinkID).
 				Updates(map[string]any{"deleted_at": now, "updated_at": now}).Error
-		case extra != c.ExtraPrice:
+		case extra != c.ExtraPrice || !sameCommission(wantComm[c.VariantID], c.Commission):
 			err = tx.Table("item_variant").Where("id = ?", c.LinkID).
-				Updates(map[string]any{"extra_price": extra, "updated_at": now}).Error
+				Updates(map[string]any{"extra_price": extra, "commission": wantComm[c.VariantID], "updated_at": now}).Error
 		}
 		if err != nil {
 			return "", "", fmt.Errorf("update variant link: %w", err)
@@ -183,7 +187,7 @@ func syncVariants(tx *gorm.DB, it Item, wanted []ItemVariantInput, now time.Time
 		if !have[f.ID] {
 			links = append(links, ItemVariant{
 				ID: uuid.NewString(), OrganizationID: it.OrganizationID, ItemID: it.ID, VariantID: f.ID,
-				ExtraPrice: want[f.ID], CreatedAt: &now, UpdatedAt: &now,
+				ExtraPrice: want[f.ID], Commission: wantComm[f.ID], CreatedAt: &now, UpdatedAt: &now,
 			})
 		}
 	}
@@ -325,4 +329,12 @@ func (r *repository) Delete(ctx context.Context, organizationID, id string, now 
 		}
 		return nil
 	})
+}
+
+// sameCommission reports whether two optional variant commissions are equal.
+func sameCommission(a, b *int64) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
 }

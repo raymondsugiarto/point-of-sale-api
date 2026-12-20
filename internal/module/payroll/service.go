@@ -33,13 +33,26 @@ func fieldError(field, msg string) error {
 
 // ---- salary components ----
 
-// validTarget enforces the shape of a component: a meal allowance has no target, a bonus tier needs one.
-func validTarget(componentType string, target int) error {
-	if componentType == TypeMealAllowance && target != 0 {
-		return fieldError("minimum_target", "must be 0 for a meal allowance")
-	}
-	if componentType == TypeBonusTarget && target < 1 {
-		return fieldError("minimum_target", "a bonus tier needs at least 1 unit")
+// validShape enforces which fields each component type may carry.
+func validShape(c SalaryComponent) error {
+	switch c.ComponentType {
+	case TypeMealAllowance, TypeAttendanceBonus:
+		if c.MinimumTarget != 0 {
+			return fieldError("minimum_target", "must be 0 for this rule; use min_cups and min_hours")
+		}
+	case TypeBonusTarget:
+		if c.MinCups != 0 || c.MinHours != 0 {
+			return fieldError("min_cups", "a bonus target uses minimum_target only (0 = the daily target)")
+		}
+	case TypeOvertimeBonus:
+		if c.MinimumTarget != 0 {
+			return fieldError("minimum_target", "must be 0 for an overtime bonus; use min_cups")
+		}
+		if c.MinHours != 0 {
+			return fieldError("min_hours", "must be 0; overtime start comes from the payroll settings")
+		}
+	default:
+		return fieldError("component_type", "is not a salary component type; commission comes from each item's or variant's commission")
 	}
 	return nil
 }
@@ -62,13 +75,14 @@ func (s *Service) ListComponents(ctx context.Context, organizationID string, in 
 
 // CreateComponent adds a pay rule; the type and target must be unused (409).
 func (s *Service) CreateComponent(ctx context.Context, organizationID string, in CreateSalaryComponentInput) (SalaryComponentOutput, error) {
-	if err := validTarget(in.ComponentType, in.MinimumTarget); err != nil {
-		return SalaryComponentOutput{}, err
-	}
 	now := s.now()
 	c := SalaryComponent{
 		ID: uuid.NewString(), OrganizationID: organizationID, ComponentType: in.ComponentType,
-		MinimumTarget: in.MinimumTarget, Amount: in.Amount, CreatedAt: &now, UpdatedAt: &now,
+		MinimumTarget: in.MinimumTarget, MinCups: in.MinCups, MinHours: in.MinHours, Amount: in.Amount,
+		CreatedAt: &now, UpdatedAt: &now,
+	}
+	if err := validShape(c); err != nil {
+		return SalaryComponentOutput{}, err
 	}
 	if err := s.repo.CreateComponent(ctx, c); err != nil {
 		return SalaryComponentOutput{}, mapRepoErr(err)
@@ -85,10 +99,16 @@ func (s *Service) UpdateComponent(ctx context.Context, organizationID, id string
 	if in.MinimumTarget != nil {
 		c.MinimumTarget = *in.MinimumTarget
 	}
+	if in.MinCups != nil {
+		c.MinCups = *in.MinCups
+	}
+	if in.MinHours != nil {
+		c.MinHours = *in.MinHours
+	}
 	if in.Amount != nil {
 		c.Amount = *in.Amount
 	}
-	if err := validTarget(c.ComponentType, c.MinimumTarget); err != nil {
+	if err := validShape(c); err != nil {
 		return SalaryComponentOutput{}, err
 	}
 	now := s.now()
@@ -102,6 +122,44 @@ func (s *Service) UpdateComponent(ctx context.Context, organizationID, id string
 // DeleteComponent removes a pay rule (soft). Saved payrolls keep the figures they used.
 func (s *Service) DeleteComponent(ctx context.Context, organizationID, id string) error {
 	return mapRepoErr(s.repo.DeleteComponent(ctx, organizationID, id, s.now()))
+}
+
+// ---- settings ----
+
+// GetSetting returns the organization's shared values, or the defaults when none were saved.
+func (s *Service) GetSetting(ctx context.Context, organizationID string) (SettingOutput, error) {
+	set, found, err := s.repo.GetSetting(ctx, organizationID)
+	if err != nil {
+		return SettingOutput{}, mapRepoErr(err)
+	}
+	if !found {
+		set = DefaultSetting()
+	}
+	return toSettingOutput(set, !found), nil
+}
+
+// SaveSetting creates or replaces the organization's shared values.
+func (s *Service) SaveSetting(ctx context.Context, organizationID string, in UpdateSettingInput) (SettingOutput, error) {
+	now := s.now()
+	set := Setting{
+		ID: uuid.NewString(), OrganizationID: organizationID, DailyTarget: in.DailyTarget, CommissionStartCup: in.CommissionStartCup,
+		OvertimeAfterHours: in.OvertimeAfterHours, OvertimeBlockHours: in.OvertimeBlockHours,
+		CreatedAt: &now, UpdatedAt: &now,
+	}
+	if err := s.repo.SaveSetting(ctx, set); err != nil {
+		return SettingOutput{}, mapRepoErr(err)
+	}
+	return toSettingOutput(set, false), nil
+}
+
+func toSettingOutput(set Setting, isDefault bool) SettingOutput {
+	if set.CommissionStartCup < 1 {
+		set.CommissionStartCup = DefaultCommissionStartCup
+	}
+	return SettingOutput{
+		DailyTarget: set.DailyTarget, CommissionStartCup: set.CommissionStartCup, OvertimeAfterHours: set.OvertimeAfterHours,
+		OvertimeBlockHours: set.OvertimeBlockHours, IsDefault: isDefault,
+	}
 }
 
 // ---- payroll runs ----
@@ -148,13 +206,20 @@ func (s *Service) calculate(ctx context.Context, organizationID, driverID, rawFr
 	if err != nil {
 		return from, to, nil, mapRepoErr(err)
 	}
-	sales, err := s.repo.UnpaidSessions(ctx, organizationID, driverID, from, to)
+	set, found, err := s.repo.GetSetting(ctx, organizationID)
+	if err != nil {
+		return from, to, nil, mapRepoErr(err)
+	}
+	if !found {
+		set = DefaultSetting()
+	}
+	sales, err := s.repo.UnpaidSessions(ctx, organizationID, driverID, from, to, set.OvertimeAfterHours)
 	if err != nil {
 		return from, to, nil, mapRepoErr(err)
 	}
 	pays = make([]SessionPay, 0, len(sales))
 	for _, sale := range sales {
-		pays = append(pays, computePay(components, sale))
+		pays = append(pays, computePay(components, set, sale))
 	}
 	return from, to, pays, nil
 }
@@ -168,6 +233,8 @@ func totals(pays []SessionPay) Payroll {
 		p.TotalCommission += pay.Commission
 		p.TotalMealAllowance += pay.MealAllowance
 		p.TotalBonusTarget += pay.BonusTarget
+		p.TotalAttendanceBonus += pay.AttendanceBonus
+		p.TotalOvertimeBonus += pay.OvertimeBonus
 		p.TotalSalary += pay.Total
 	}
 	return p
@@ -178,7 +245,9 @@ func sessionOutputs(pays []SessionPay) []PayrollSessionOutput {
 	for _, p := range pays {
 		out = append(out, PayrollSessionOutput{
 			StockSessionID: p.StockSessionID, SessionDate: p.SessionDate.Format("2006-01-02"), SoldQty: p.SoldQty,
-			Commission: p.Commission, MealAllowance: p.MealAllowance, BonusTarget: p.BonusTarget, Total: p.Total,
+			Commission: p.Commission, MealAllowance: p.MealAllowance, BonusTarget: p.BonusTarget,
+			AttendanceBonus: p.AttendanceBonus, OvertimeBonus: p.OvertimeBonus,
+			WorkedMinutes: p.WorkedMinutes(), OvertimeQty: p.OvertimeQty, Total: p.Total,
 		})
 	}
 	return out
@@ -194,7 +263,8 @@ func (s *Service) Preview(ctx context.Context, organizationID string, in ListPay
 	return PayrollPreviewOutput{
 		DriverID: in.DriverID, DateFrom: from.Format("2006-01-02"), DateTo: to.Format("2006-01-02"),
 		SessionCount: t.SessionCount, TotalSoldQty: t.TotalSoldQty, TotalCommission: t.TotalCommission,
-		TotalMealAllowance: t.TotalMealAllowance, TotalBonusTarget: t.TotalBonusTarget, TotalSalary: t.TotalSalary,
+		TotalMealAllowance: t.TotalMealAllowance, TotalBonusTarget: t.TotalBonusTarget,
+		TotalAttendanceBonus: t.TotalAttendanceBonus, TotalOvertimeBonus: t.TotalOvertimeBonus, TotalSalary: t.TotalSalary,
 		Sessions: sessionOutputs(pays),
 	}, nil
 }
@@ -224,7 +294,9 @@ func (s *Service) Create(ctx context.Context, organizationID, userID string, in 
 		sessions = append(sessions, PayrollSession{
 			ID: uuid.NewString(), OrganizationID: organizationID, PayrollID: p.ID, StockSessionID: pay.StockSessionID,
 			SessionDate: pay.SessionDate, SoldQty: pay.SoldQty, Commission: pay.Commission,
-			MealAllowance: pay.MealAllowance, BonusTarget: pay.BonusTarget, Total: pay.Total,
+			MealAllowance: pay.MealAllowance, BonusTarget: pay.BonusTarget,
+			AttendanceBonus: pay.AttendanceBonus, OvertimeBonus: pay.OvertimeBonus,
+			WorkedMinutes: pay.WorkedMinutes(), OvertimeQty: pay.OvertimeQty, Total: pay.Total,
 			CreatedAt: &now, UpdatedAt: &now,
 		})
 	}
