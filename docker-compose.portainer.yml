@@ -22,6 +22,9 @@ services:
       DATABASE_MAIN_AUTOMIGRATE: ${DATABASE_MAIN_AUTOMIGRATE:-true}
       LOGGER_LEVEL: ${LOGGER_LEVEL:-info}
       LOGGER_FORMAT: ${LOGGER_FORMAT:-json}
+      # Optional: empty disables Sentry. Injected from the GitHub secret SENTRY_DSN on deploy.
+      SENTRY_DSN: ${SENTRY_DSN:-}
+      SENTRY_TRACES_SAMPLE_RATE: ${SENTRY_TRACES_SAMPLE_RATE:-0.1}
     # No healthcheck: the distroless runtime image has no shell, wget or curl.
     restart: unless-stopped
     networks:
