@@ -103,7 +103,7 @@ func (r *fakeRepo) CreatePending(_ context.Context, o Order, items []Item, prefi
 }
 
 func (r *fakeRepo) Create(_ context.Context, o Order, items []Item, p Payment, prefix string) (Order, error) {
-	if r.sessions[o.StockSessionID].Status != StatusOpen {
+	if o.StockSessionID != "" && r.sessions[o.StockSessionID].Status != StatusOpen {
 		return Order{}, ErrSessionClosed
 	}
 	o.Code = prefix + "0001"
@@ -304,5 +304,23 @@ func TestService_PointsAndPickup(t *testing.T) {
 	other, _ := svc.CreateForCustomer(ctx, "org-1", "cust-1", "driver-9", CreateCustomerOrderInput{Items: []OrderLineInput{{ItemID: "latte", Qty: 1}}})
 	if _, err := svc.Pickup(ctx, admin(), other.ID, PickupOrderInput{PaymentMethod: MethodCash}); codeOf(err) != apperror.CodeConflict {
 		t.Fatalf("no open shift: %v", err)
+	}
+}
+
+func TestService_CreateCashierNeedsNoSession(t *testing.T) {
+	svc := NewService(newFakeRepo())
+	out, err := svc.CreateCashier(context.Background(), driver("cashier-1"), CreateCashierOrderInput{
+		PaymentMethod: MethodQRIS, Items: sale("", "latte", 2).Items,
+	})
+	if err != nil {
+		t.Fatalf("CreateCashier: %v", err)
+	}
+	if out.Source != SourceCashier || out.Status != StatusCompleted || out.StockSessionID != "" || out.TotalAmount == 0 {
+		t.Errorf("unexpected cashier order: %+v", out)
+	}
+	if _, err := svc.CreateCashier(context.Background(), driver("cashier-1"), CreateCashierOrderInput{
+		PaymentMethod: MethodCash, Items: sale("", "nope", 1).Items,
+	}); codeOf(err) != apperror.CodeValidation {
+		t.Errorf("unknown item: got %q", codeOf(err))
 	}
 }

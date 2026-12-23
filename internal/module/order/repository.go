@@ -183,19 +183,21 @@ func (r *repository) Create(ctx context.Context, o Order, items []Item, p Paymen
 		if err := database.LockOrganization(tx, o.OrganizationID); err != nil {
 			return err
 		}
-		var open int64
-		err := tx.Table("stock_session").
-			Where("organization_id = ? AND id = ? AND status = ? AND deleted_at IS NULL", o.OrganizationID, o.StockSessionID, StatusOpen).
-			Count(&open).Error
-		if err != nil {
-			return fmt.Errorf("check stock session: %w", err)
-		}
-		if open == 0 {
-			return ErrSessionClosed
+		if o.StockSessionID != "" { // a cashier sale has no session
+			var open int64
+			err := tx.Table("stock_session").
+				Where("organization_id = ? AND id = ? AND status = ? AND deleted_at IS NULL", o.OrganizationID, o.StockSessionID, StatusOpen).
+				Count(&open).Error
+			if err != nil {
+				return fmt.Errorf("check stock session: %w", err)
+			}
+			if open == 0 {
+				return ErrSessionClosed
+			}
 		}
 		// The organization lock serializes writers, so counting the day's codes is race-free.
 		var issued int64
-		err = tx.Model(&Order{}).Where("organization_id = ? AND code LIKE ?", o.OrganizationID, codePrefix+"%").Count(&issued).Error
+		err := tx.Model(&Order{}).Where("organization_id = ? AND code LIKE ?", o.OrganizationID, codePrefix+"%").Count(&issued).Error
 		if err != nil {
 			return fmt.Errorf("number order: %w", err)
 		}

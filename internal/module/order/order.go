@@ -19,6 +19,7 @@ import (
 // Sources (order.source) and statuses (order.status).
 const (
 	SourceDriver    = "DRIVER"
+	SourceCashier   = "CASHIER" // a counter sale; belongs to no stock session
 	SourceCustomer  = "CUSTOMER"
 	StatusCompleted = "COMPLETED"
 	StatusPending   = "PENDING"

@@ -24,6 +24,14 @@ type CreateOrderInput struct {
 	Items          []OrderLineInput `json:"items"            validate:"required,min=1,max=100,dive"`
 }
 
+// CreateCashierOrderInput is the body of POST /orders/cashier: a counter sale that stands on its own
+// (no stock session, not counted in any session's sold quantities or payroll).
+type CreateCashierOrderInput struct {
+	PaymentMethod string           `json:"payment_method" validate:"required,oneof=CASH QRIS"`
+	Notes         string           `json:"notes"          validate:"omitempty,max=500"`
+	Items         []OrderLineInput `json:"items"          validate:"required,min=1,max=100,dive"`
+}
+
 // PickupOrderInput is the body of POST /orders/:id/pickup: how the customer paid at pickup.
 type PickupOrderInput struct {
 	PaymentMethod string `json:"payment_method" validate:"required,oneof=CASH QRIS"`

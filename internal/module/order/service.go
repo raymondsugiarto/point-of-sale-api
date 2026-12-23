@@ -195,6 +195,36 @@ func (s *Service) Create(ctx context.Context, c Caller, in CreateOrderInput) (Or
 	return s.Get(ctx, c, created.ID)
 }
 
+// CreateCashier records a counter sale that stands on its own: COMPLETED and paid at once, no stock
+// session, so it never shows in a session's sold quantities or in payroll. The caller is recorded
+// as the seller.
+func (s *Service) CreateCashier(ctx context.Context, c Caller, in CreateCashierOrderInput) (OrderOutput, error) {
+	now := s.now()
+	items, err := s.lines(ctx, c.OrganizationID, in.Items, now)
+	if err != nil {
+		return OrderOutput{}, err
+	}
+	o := Order{
+		ID: uuid.NewString(), OrganizationID: c.OrganizationID, Source: SourceCashier, Status: StatusCompleted,
+		DriverID: c.UserID, OrderedAt: &now, Notes: strings.TrimSpace(in.Notes),
+		CreatedBy: c.UserID, CreatedAt: &now, UpdatedAt: &now,
+	}
+	for _, it := range items {
+		o.TotalAmount += it.Subtotal
+		o.TotalCost += it.CostPrice * int64(it.Qty)
+		o.TotalCommission += it.Commission * int64(it.Qty)
+	}
+	pay := Payment{
+		ID: uuid.NewString(), OrganizationID: c.OrganizationID, Method: in.PaymentMethod,
+		Amount: o.TotalAmount, PaidAt: &now, CreatedAt: &now, UpdatedAt: &now,
+	}
+	created, err := s.repo.Create(ctx, o, items, pay, "ORD-"+now.Format("20060102")+"-")
+	if err != nil {
+		return OrderOutput{}, mapRepoErr(err)
+	}
+	return s.Get(ctx, c, created.ID)
+}
+
 // mapRepoErr is the one place where storage errors become client-facing errors.
 func mapRepoErr(err error) error {
 	switch {

@@ -81,6 +81,18 @@ func (h *Handler) update(c fiber.Ctx) error {
 	return response.OK(c, out)
 }
 
+func (h *Handler) reorder(c fiber.Ctx) error {
+	var in ReorderItemsInput
+	if err := c.Bind().Body(&in); err != nil {
+		return err
+	}
+	out, err := h.svc.Reorder(c.Context(), authn.OrganizationID(c), in)
+	if err != nil {
+		return err
+	}
+	return response.OK(c, out)
+}
+
 func (h *Handler) delete(c fiber.Ctx) error {
 	id, err := pathID(c)
 	if err != nil {

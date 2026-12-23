@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/raymondsugiarto/point-of-sale-api/internal/apperror"
 	"github.com/raymondsugiarto/point-of-sale-api/internal/module/activitylog"
@@ -227,5 +228,34 @@ func TestService_PointsEarned(t *testing.T) {
 	price := int64(23000)
 	if out, _ = svc.Update(ctx, "org-1", "user-1", it.ID, UpdateItemInput{Price: &price}); out.PointsEarned != 8 {
 		t.Fatalf("points changed without being sent: %+v", out)
+	}
+}
+
+func (r *fakeRepo) Reorder(_ context.Context, _ string, ids []string, _ time.Time) ([]string, error) {
+	for _, id := range ids {
+		if _, ok := r.items[id]; !ok {
+			return nil, ErrNotFound
+		}
+	}
+	return append([]string{}, ids...), nil
+}
+
+func TestService_Reorder(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	repo := newFakeRepo()
+	svc := NewService(repo)
+	a, _ := svc.Create(ctx, "org-1", "u", CreateItemInput{Name: "A"})
+	b, _ := svc.Create(ctx, "org-1", "u", CreateItemInput{Name: "B"})
+
+	out, err := svc.Reorder(ctx, "org-1", ReorderItemsInput{ItemIDs: []string{b.ID, a.ID}})
+	if err != nil || len(out.ItemIDs) != 2 || out.ItemIDs[0] != b.ID {
+		t.Fatalf("reorder: %+v, %v", out, err)
+	}
+	if _, err := svc.Reorder(ctx, "org-1", ReorderItemsInput{ItemIDs: []string{a.ID, a.ID}}); codeOf(err) != apperror.CodeValidation {
+		t.Fatalf("repeated id: %v", err)
+	}
+	if _, err := svc.Reorder(ctx, "org-1", ReorderItemsInput{ItemIDs: []string{"nope"}}); codeOf(err) != apperror.CodeValidation {
+		t.Fatalf("unknown id: %v", err)
 	}
 }
