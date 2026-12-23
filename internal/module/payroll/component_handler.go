@@ -57,3 +57,23 @@ func (h *Handler) deleteComponent(c fiber.Ctx) error {
 	}
 	return response.Message(c, "salary component deleted")
 }
+
+func (h *Handler) getSetting(c fiber.Ctx) error {
+	out, err := h.svc.GetSetting(c.Context(), authn.OrganizationID(c))
+	if err != nil {
+		return err
+	}
+	return response.OK(c, out)
+}
+
+func (h *Handler) saveSetting(c fiber.Ctx) error {
+	var in UpdateSettingInput
+	if err := c.Bind().Body(&in); err != nil {
+		return err
+	}
+	out, err := h.svc.SaveSetting(c.Context(), authn.OrganizationID(c), in)
+	if err != nil {
+		return err
+	}
+	return response.OK(c, out)
+}

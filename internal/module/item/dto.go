@@ -27,6 +27,8 @@ type CreateItemInput struct {
 type ItemVariantInput struct {
 	VariantID  string `json:"variant_id"  validate:"required,uuid"`
 	ExtraPrice int64  `json:"extra_price" validate:"gte=0"`
+	// Commission is the driver's rupiah per cup for this variant; null or omitted = the item's commission.
+	Commission *int64 `json:"commission" validate:"omitempty,gte=0"`
 }
 
 // UpdateItemInput uses pointers so "field omitted" and "field set to empty" are distinguishable
@@ -53,6 +55,16 @@ type ListItemsInput struct {
 	IsActive   *bool  `query:"is_active"`
 }
 
+// ReorderItemsInput is the body of PUT /items/order: item ids in the wanted order.
+type ReorderItemsInput struct {
+	ItemIDs []string `json:"item_ids" validate:"required,min=1,max=1000,dive,uuid"`
+}
+
+// ReorderItemsOutput is the full order after the change, every item of the organization.
+type ReorderItemsOutput struct {
+	ItemIDs []string `json:"item_ids"`
+}
+
 // ItemVariantOutput is a variant an item is sold in.
 type ItemVariantOutput struct {
 	ID       string `json:"id"`
@@ -60,6 +72,8 @@ type ItemVariantOutput struct {
 	IsActive bool   `json:"is_active"`
 	// ExtraPrice is the rupiah added to the item's price per unit sold in this variant.
 	ExtraPrice int64 `json:"extra_price"`
+	// Commission is the variant's own commission per cup; null = the item's commission applies.
+	Commission *int64 `json:"commission"`
 }
 
 // ItemOutput is an item as returned in "data".
@@ -75,6 +89,8 @@ type ItemOutput struct {
 	Commission   int64  `json:"commission"`
 	PointsEarned int    `json:"points_earned"`
 	IsActive     bool   `json:"is_active"`
+	// SortOrder is the position in the organization's manual order (1 = first).
+	SortOrder int `json:"sort_order"`
 	// Variants are the flavours the item is sold in; empty when it has none.
 	Variants  []ItemVariantOutput `json:"variants"`
 	CreatedAt *time.Time          `json:"created_at"`
@@ -84,12 +100,12 @@ type ItemOutput struct {
 func toItemOutput(r Row) ItemOutput {
 	variants := make([]ItemVariantOutput, 0, len(r.Variants))
 	for _, v := range r.Variants {
-		variants = append(variants, ItemVariantOutput{ID: v.ID, Name: v.Name, IsActive: v.IsActive, ExtraPrice: v.ExtraPrice})
+		variants = append(variants, ItemVariantOutput(v))
 	}
 	return ItemOutput{Variants: variants,
 		ID: r.ID, CategoryID: r.CategoryID, CategoryName: r.CategoryName, ParentID: r.ParentID,
 		Code: r.Code, Name: r.Name, Price: r.Price, CostPrice: r.CostPrice, Commission: r.Commission, PointsEarned: r.PointsEarned,
-		IsActive: r.IsActive, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt,
+		IsActive: r.IsActive, SortOrder: r.SortOrder, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt,
 	}
 }
 

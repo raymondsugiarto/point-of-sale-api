@@ -37,6 +37,10 @@ type Repository interface {
 	Update(ctx context.Context, it Item, variants []ItemVariantInput, entry activitylog.Entry) error
 	// Delete soft-deletes the item; ErrHasVariants while live variants still point at it.
 	Delete(ctx context.Context, organizationID, id string, now time.Time) error
+	// Reorder numbers the listed items 1..n in that order and the organization's other items after
+	// them, keeping their current order; it returns the resulting order of every item.
+	// ErrNotFound unless every id is a live item of the organization.
+	Reorder(ctx context.Context, organizationID string, ids []string, now time.Time) ([]string, error)
 }
 
 type repository struct{ db *gorm.DB }
@@ -67,7 +71,7 @@ func (r *repository) List(ctx context.Context, p ListParams) ([]Row, int64, erro
 		return nil, 0, fmt.Errorf("count items: %w", err)
 	}
 	var out []Row
-	if err := q.Order("item.name ASC, item.id ASC").Limit(p.Limit).Offset(p.Offset).Scan(&out).Error; err != nil {
+	if err := q.Order("item.sort_order ASC, item.name ASC, item.id ASC").Limit(p.Limit).Offset(p.Offset).Scan(&out).Error; err != nil {
 		return nil, 0, fmt.Errorf("list items: %w", err)
 	}
 	if err := attachVariants(r.db.WithContext(ctx), out); err != nil {
@@ -108,8 +112,9 @@ func attachVariants(tx *gorm.DB, rows []Row) error {
 		Name       string `gorm:"column:name"`
 		IsActive   bool   `gorm:"column:is_active"`
 		ExtraPrice int64  `gorm:"column:extra_price"`
+		Commission *int64 `gorm:"column:commission"`
 	}
-	err := tx.Raw(`SELECT iv.item_id, v.id, v.name, COALESCE(v.is_active, false) AS is_active, COALESCE(iv.extra_price, 0) AS extra_price
+	err := tx.Raw(`SELECT iv.item_id, v.id, v.name, COALESCE(v.is_active, false) AS is_active, COALESCE(iv.extra_price, 0) AS extra_price, iv.commission
 		FROM item_variant iv
 		JOIN variant v ON v.id = iv.variant_id AND v.deleted_at IS NULL
 		WHERE iv.item_id IN ? AND iv.deleted_at IS NULL
@@ -119,7 +124,7 @@ func attachVariants(tx *gorm.DB, rows []Row) error {
 	}
 	for _, l := range links {
 		i := index[l.ItemID]
-		rows[i].Variants = append(rows[i].Variants, VariantRef{ID: l.ID, Name: l.Name, IsActive: l.IsActive, ExtraPrice: l.ExtraPrice})
+		rows[i].Variants = append(rows[i].Variants, VariantRef{ID: l.ID, Name: l.Name, IsActive: l.IsActive, ExtraPrice: l.ExtraPrice, Commission: l.Commission})
 	}
 	return nil
 }
@@ -130,9 +135,11 @@ func attachVariants(tx *gorm.DB, rows []Row) error {
 // the organization (ErrVariantNotFound).
 func syncVariants(tx *gorm.DB, it Item, wanted []ItemVariantInput, now time.Time) (before, after string, err error) {
 	want := make(map[string]int64, len(wanted))
+	wantComm := make(map[string]*int64, len(wanted))
 	ids := make([]string, 0, len(wanted))
 	for _, w := range wanted {
 		want[w.VariantID] = w.ExtraPrice
+		wantComm[w.VariantID] = w.Commission
 		ids = append(ids, w.VariantID)
 	}
 	var found []VariantRef
@@ -152,8 +159,9 @@ func syncVariants(tx *gorm.DB, it Item, wanted []ItemVariantInput, now time.Time
 		VariantID  string `gorm:"column:variant_id"`
 		Name       string `gorm:"column:name"`
 		ExtraPrice int64  `gorm:"column:extra_price"`
+		Commission *int64 `gorm:"column:commission"`
 	}
-	err = tx.Raw(`SELECT iv.id AS link_id, iv.variant_id, COALESCE(v.name, '') AS name, COALESCE(iv.extra_price, 0) AS extra_price
+	err = tx.Raw(`SELECT iv.id AS link_id, iv.variant_id, COALESCE(v.name, '') AS name, COALESCE(iv.extra_price, 0) AS extra_price, iv.commission
 		FROM item_variant iv LEFT JOIN variant v ON v.id = iv.variant_id AND v.deleted_at IS NULL
 		WHERE iv.item_id = ? AND iv.deleted_at IS NULL ORDER BY v.name ASC`, it.ID).Scan(&current).Error
 	if err != nil {
@@ -169,9 +177,9 @@ func syncVariants(tx *gorm.DB, it Item, wanted []ItemVariantInput, now time.Time
 		case !kept:
 			err = tx.Table("item_variant").Where("id = ?", c.LinkID).
 				Updates(map[string]any{"deleted_at": now, "updated_at": now}).Error
-		case extra != c.ExtraPrice:
+		case extra != c.ExtraPrice || !sameCommission(wantComm[c.VariantID], c.Commission):
 			err = tx.Table("item_variant").Where("id = ?", c.LinkID).
-				Updates(map[string]any{"extra_price": extra, "updated_at": now}).Error
+				Updates(map[string]any{"extra_price": extra, "commission": wantComm[c.VariantID], "updated_at": now}).Error
 		}
 		if err != nil {
 			return "", "", fmt.Errorf("update variant link: %w", err)
@@ -183,7 +191,7 @@ func syncVariants(tx *gorm.DB, it Item, wanted []ItemVariantInput, now time.Time
 		if !have[f.ID] {
 			links = append(links, ItemVariant{
 				ID: uuid.NewString(), OrganizationID: it.OrganizationID, ItemID: it.ID, VariantID: f.ID,
-				ExtraPrice: want[f.ID], CreatedAt: &now, UpdatedAt: &now,
+				ExtraPrice: want[f.ID], Commission: wantComm[f.ID], CreatedAt: &now, UpdatedAt: &now,
 			})
 		}
 	}
@@ -260,6 +268,12 @@ func (r *repository) Create(ctx context.Context, it Item, variants []ItemVariant
 		if err := checkRules(tx, it); err != nil {
 			return err
 		}
+		var last int
+		if err := tx.Model(&Item{}).Where("organization_id = ? AND deleted_at IS NULL", it.OrganizationID).
+			Select("COALESCE(MAX(sort_order), 0)").Scan(&last).Error; err != nil {
+			return fmt.Errorf("next sort order: %w", err)
+		}
+		it.SortOrder = last + 1
 		if err := tx.Create(&it).Error; err != nil {
 			return fmt.Errorf("create item: %w", err)
 		}
@@ -325,4 +339,58 @@ func (r *repository) Delete(ctx context.Context, organizationID, id string, now 
 		}
 		return nil
 	})
+}
+
+func (r *repository) Reorder(ctx context.Context, organizationID string, ids []string, now time.Time) ([]string, error) {
+	var final []string
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := database.LockOrganization(tx, organizationID); err != nil {
+			return err
+		}
+		var cur []Item
+		if err := tx.Select("id, sort_order").Where("organization_id = ? AND deleted_at IS NULL", organizationID).
+			Order("sort_order ASC, name ASC, id ASC").Find(&cur).Error; err != nil {
+			return fmt.Errorf("load items: %w", err)
+		}
+		pos := make(map[string]int, len(cur))
+		for _, it := range cur {
+			pos[it.ID] = it.SortOrder
+		}
+		listed := make(map[string]bool, len(ids))
+		for _, id := range ids {
+			if _, ok := pos[id]; !ok {
+				return ErrNotFound
+			}
+			listed[id] = true
+		}
+		final = append(final[:0], ids...)
+		for _, it := range cur {
+			if !listed[it.ID] {
+				final = append(final, it.ID)
+			}
+		}
+		for i, id := range final {
+			if pos[id] == i+1 {
+				continue
+			}
+			err := tx.Model(&Item{}).Where("organization_id = ? AND id = ?", organizationID, id).
+				Updates(map[string]any{"sort_order": i + 1, "updated_at": now}).Error
+			if err != nil {
+				return fmt.Errorf("reorder item: %w", err)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return final, nil
+}
+
+// sameCommission reports whether two optional variant commissions are equal.
+func sameCommission(a, b *int64) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
 }

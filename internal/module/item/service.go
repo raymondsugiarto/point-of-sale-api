@@ -143,6 +143,27 @@ func (s *Service) Update(ctx context.Context, organizationID, actorID, id string
 	return s.Get(ctx, organizationID, id)
 }
 
+// Reorder sets the manual order of the catalogue: the listed items come first, in that order, the
+// rest follow in their current order. Repeated ids (422) and ids that are not items of the
+// organization (422) are rejected.
+func (s *Service) Reorder(ctx context.Context, organizationID string, in ReorderItemsInput) (ReorderItemsOutput, error) {
+	seen := make(map[string]bool, len(in.ItemIDs))
+	for _, id := range in.ItemIDs {
+		if seen[id] {
+			return ReorderItemsOutput{}, fieldError("item_ids", "must not repeat an item")
+		}
+		seen[id] = true
+	}
+	ids, err := s.repo.Reorder(ctx, organizationID, in.ItemIDs, s.now())
+	if errors.Is(err, ErrNotFound) {
+		return ReorderItemsOutput{}, fieldError("item_ids", "must be items of this organization")
+	}
+	if err != nil {
+		return ReorderItemsOutput{}, mapRepoErr(err)
+	}
+	return ReorderItemsOutput{ItemIDs: ids}, nil
+}
+
 // Delete removes an item (soft). An item that still has variants cannot be deleted (409).
 func (s *Service) Delete(ctx context.Context, organizationID, id string) error {
 	return mapRepoErr(s.repo.Delete(ctx, organizationID, id, s.now()))

@@ -19,6 +19,7 @@ import (
 // Sources (order.source) and statuses (order.status).
 const (
 	SourceDriver    = "DRIVER"
+	SourceCashier   = "CASHIER" // a counter sale; belongs to no stock session
 	SourceCustomer  = "CUSTOMER"
 	StatusCompleted = "COMPLETED"
 	StatusPending   = "PENDING"
@@ -134,6 +135,8 @@ type VariantRef struct {
 	Name   string `gorm:"column:name"`
 	// ExtraPrice is the rupiah the item charges on top of its price for this variant.
 	ExtraPrice int64 `gorm:"column:extra_price"`
+	// Commission is the variant's own commission per cup; nil = the item's.
+	Commission *int64 `gorm:"column:commission"`
 }
 
 // SessionRef is the part of a stock session an order needs to know.

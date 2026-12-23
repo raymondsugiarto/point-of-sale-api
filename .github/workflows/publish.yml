@@ -139,6 +139,7 @@ jobs:
       PORTAINER_PASSWORD: ${{ secrets.PORTAINER_PASSWORD }}
       PORTAINER_STACK_ID: ${{ secrets.PORTAINER_STACK_ID }}
       PORTAINER_ENDPOINT_ID: ${{ secrets.PORTAINER_ENDPOINT_ID }}
+      SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
     steps:
       - uses: actions/checkout@v4
 
@@ -176,6 +177,11 @@ jobs:
             echo "::error::could not read stack $PORTAINER_STACK_ID (HTTP $CODE); not redeploying"; exit 1
           fi
           echo "$RESP" | sed '$d' | jq -c '.Env // []' > "$RUNNER_TEMP/env.json"
+          # Inject SENTRY_DSN from the GitHub secret (overrides the stack value when set).
+          if [ -n "${SENTRY_DSN:-}" ]; then
+            jq -c --arg v "$SENTRY_DSN" 'map(select(.name != "SENTRY_DSN")) + [{name: "SENTRY_DSN", value: $v}]' \
+              "$RUNNER_TEMP/env.json" > "$RUNNER_TEMP/env2.json" && mv "$RUNNER_TEMP/env2.json" "$RUNNER_TEMP/env.json"
+          fi
           echo "Keeping $(jq length "$RUNNER_TEMP/env.json") stack environment variable(s)."
 
           jq -n --rawfile compose docker-compose.portainer.yml --slurpfile envs "$RUNNER_TEMP/env.json" \

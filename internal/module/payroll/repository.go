@@ -33,11 +33,17 @@ type Repository interface {
 	UpdateComponent(ctx context.Context, c SalaryComponent) error
 	DeleteComponent(ctx context.Context, organizationID, id string, now time.Time) error
 
+	// GetSetting returns the organization's payroll setting; found is false when none was saved.
+	GetSetting(ctx context.Context, organizationID string) (Setting, bool, error)
+	// SaveSetting creates the setting or replaces the existing one's values.
+	SaveSetting(ctx context.Context, s Setting) error
+
 	// IsDriver reports whether userID is a live user of the organization holding an active DRIVER role.
 	IsDriver(ctx context.Context, organizationID, userID string) (bool, error)
 	// UnpaidSessions returns the driver's closed sessions in [from, to] that no payroll covers yet,
-	// with what each sold, oldest first.
-	UnpaidSessions(ctx context.Context, organizationID, driverID string, from, to time.Time) ([]SessionSales, error)
+	// with what each sold, oldest first. overtimeAfterHours marks when overtime starts (hours after
+	// the session opened); the cups of orders placed from then on come back as OvertimeQty.
+	UnpaidSessions(ctx context.Context, organizationID, driverID string, from, to time.Time, overtimeAfterHours int) ([]SessionSales, error)
 	// CreatePayroll inserts the run and its sessions; ErrSessionsPaid when one is already in a run.
 	CreatePayroll(ctx context.Context, p Payroll, sessions []PayrollSession) error
 	ListPayrolls(ctx context.Context, p ListParams) ([]PayrollRow, int64, error)
@@ -125,7 +131,7 @@ func (r *repository) UpdateComponent(ctx context.Context, c SalaryComponent) err
 			return ErrComponentTaken
 		}
 		res := tx.Model(&SalaryComponent{}).Where("organization_id = ? AND id = ?", c.OrganizationID, c.ID).
-			Updates(map[string]any{"minimum_target": c.MinimumTarget, "amount": c.Amount, "updated_at": c.UpdatedAt})
+			Updates(map[string]any{"minimum_target": c.MinimumTarget, "min_cups": c.MinCups, "min_hours": c.MinHours, "amount": c.Amount, "updated_at": c.UpdatedAt})
 		if res.Error != nil {
 			return fmt.Errorf("update salary component: %w", res.Error)
 		}
@@ -148,6 +154,44 @@ func (r *repository) DeleteComponent(ctx context.Context, organizationID, id str
 	return nil
 }
 
+func (r *repository) GetSetting(ctx context.Context, organizationID string) (Setting, bool, error) {
+	var set Setting
+	err := r.db.WithContext(ctx).Where("organization_id = ?", organizationID).Take(&set).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return Setting{}, false, nil
+	}
+	if err != nil {
+		return Setting{}, false, fmt.Errorf("get payroll setting: %w", err)
+	}
+	return set, true, nil
+}
+
+func (r *repository) SaveSetting(ctx context.Context, set Setting) error {
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := database.LockOrganization(tx, set.OrganizationID); err != nil {
+			return err
+		}
+		var n int64
+		if err := tx.Model(&Setting{}).Where("organization_id = ?", set.OrganizationID).Count(&n).Error; err != nil {
+			return fmt.Errorf("check payroll setting: %w", err)
+		}
+		if n == 0 {
+			if err := tx.Create(&set).Error; err != nil {
+				return fmt.Errorf("create payroll setting: %w", err)
+			}
+			return nil
+		}
+		err := tx.Model(&Setting{}).Where("organization_id = ?", set.OrganizationID).Updates(map[string]any{
+			"daily_target": set.DailyTarget, "commission_start_cup": set.CommissionStartCup, "overtime_after_hours": set.OvertimeAfterHours,
+			"overtime_block_hours": set.OvertimeBlockHours, "updated_at": set.UpdatedAt,
+		}).Error
+		if err != nil {
+			return fmt.Errorf("update payroll setting: %w", err)
+		}
+		return nil
+	})
+}
+
 func (r *repository) IsDriver(ctx context.Context, organizationID, userID string) (bool, error) {
 	var n int64
 	err := r.db.WithContext(ctx).Table(`"user" u`).
@@ -161,10 +205,12 @@ func (r *repository) IsDriver(ctx context.Context, organizationID, userID string
 	return n > 0, nil
 }
 
-func (r *repository) UnpaidSessions(ctx context.Context, organizationID, driverID string, from, to time.Time) ([]SessionSales, error) {
+func (r *repository) UnpaidSessions(ctx context.Context, organizationID, driverID string, from, to time.Time, overtimeAfterHours int) ([]SessionSales, error) {
 	var rows []SessionSales
 	err := r.db.WithContext(ctx).Raw(`SELECT s.id AS stock_session_id, s.session_date,
-			COALESCE(SUM(oi.qty), 0) AS sold_qty, COALESCE(SUM(oi.commission * oi.qty), 0) AS commission
+			s.opened_at, s.closed_at,
+			COALESCE(SUM(oi.qty), 0) AS sold_qty,
+			COALESCE(SUM(CASE WHEN o.ordered_at >= s.opened_at + make_interval(hours => ?) THEN oi.qty ELSE 0 END), 0) AS overtime_qty
 		FROM stock_session s
 		LEFT JOIN "order" o ON o.stock_session_id = s.id AND o.status = ? AND o.deleted_at IS NULL
 		LEFT JOIN order_item oi ON oi.order_id = o.id AND oi.deleted_at IS NULL
@@ -172,11 +218,33 @@ func (r *repository) UnpaidSessions(ctx context.Context, organizationID, driverI
 			AND s.session_date >= ? AND s.session_date <= ?
 			AND s.id NOT IN (SELECT ps.stock_session_id FROM payroll_session ps
 				WHERE ps.organization_id = ? AND ps.deleted_at IS NULL AND ps.stock_session_id IS NOT NULL)
-		GROUP BY s.id, s.session_date
+		GROUP BY s.id, s.session_date, s.opened_at, s.closed_at
 		ORDER BY s.session_date ASC, s.id ASC`,
-		"COMPLETED", organizationID, driverID, "CLOSED", from, to, organizationID).Scan(&rows).Error
+		overtimeAfterHours, "COMPLETED", organizationID, driverID, "CLOSED", from, to, organizationID).Scan(&rows).Error
 	if err != nil {
 		return nil, fmt.Errorf("load unpaid sessions: %w", err)
+	}
+	if len(rows) == 0 {
+		return rows, nil
+	}
+	ids := make([]string, 0, len(rows))
+	at := make(map[string]int, len(rows))
+	for i, row := range rows {
+		ids = append(ids, row.StockSessionID)
+		at[row.StockSessionID] = i
+	}
+	var lines []SaleLine
+	err = r.db.WithContext(ctx).Table("order_item oi").
+		Joins(`JOIN "order" o ON o.id = oi.order_id AND o.status = ? AND o.deleted_at IS NULL`, "COMPLETED").
+		Select("o.stock_session_id, oi.qty, oi.commission").
+		Where("o.organization_id = ? AND o.stock_session_id IN ? AND oi.deleted_at IS NULL", organizationID, ids).
+		Order("o.stock_session_id ASC, o.ordered_at ASC, oi.created_at ASC, oi.id ASC").Scan(&lines).Error
+	if err != nil {
+		return nil, fmt.Errorf("load session lines: %w", err)
+	}
+	for _, l := range lines {
+		i := at[l.StockSessionID]
+		rows[i].Lines = append(rows[i].Lines, l)
 	}
 	return rows, nil
 }

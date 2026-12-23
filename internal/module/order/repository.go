@@ -140,7 +140,7 @@ func (r *repository) ItemVariants(ctx context.Context, organizationID string, it
 	var refs []VariantRef
 	err := r.db.WithContext(ctx).Table("item_variant iv").
 		Joins("JOIN variant v ON v.id = iv.variant_id AND v.deleted_at IS NULL").
-		Select("iv.item_id, v.id, v.name, COALESCE(iv.extra_price, 0) AS extra_price").
+		Select("iv.item_id, v.id, v.name, COALESCE(iv.extra_price, 0) AS extra_price, iv.commission").
 		Where("iv.organization_id = ? AND iv.item_id IN ? AND iv.deleted_at IS NULL AND v.is_active = ?", organizationID, itemIDs, true).
 		Scan(&refs).Error
 	if err != nil {
@@ -183,19 +183,21 @@ func (r *repository) Create(ctx context.Context, o Order, items []Item, p Paymen
 		if err := database.LockOrganization(tx, o.OrganizationID); err != nil {
 			return err
 		}
-		var open int64
-		err := tx.Table("stock_session").
-			Where("organization_id = ? AND id = ? AND status = ? AND deleted_at IS NULL", o.OrganizationID, o.StockSessionID, StatusOpen).
-			Count(&open).Error
-		if err != nil {
-			return fmt.Errorf("check stock session: %w", err)
-		}
-		if open == 0 {
-			return ErrSessionClosed
+		if o.StockSessionID != "" { // a cashier sale has no session
+			var open int64
+			err := tx.Table("stock_session").
+				Where("organization_id = ? AND id = ? AND status = ? AND deleted_at IS NULL", o.OrganizationID, o.StockSessionID, StatusOpen).
+				Count(&open).Error
+			if err != nil {
+				return fmt.Errorf("check stock session: %w", err)
+			}
+			if open == 0 {
+				return ErrSessionClosed
+			}
 		}
 		// The organization lock serializes writers, so counting the day's codes is race-free.
 		var issued int64
-		err = tx.Model(&Order{}).Where("organization_id = ? AND code LIKE ?", o.OrganizationID, codePrefix+"%").Count(&issued).Error
+		err := tx.Model(&Order{}).Where("organization_id = ? AND code LIKE ?", o.OrganizationID, codePrefix+"%").Count(&issued).Error
 		if err != nil {
 			return fmt.Errorf("number order: %w", err)
 		}

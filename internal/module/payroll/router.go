@@ -6,9 +6,12 @@ import "github.com/gofiber/fiber/v3"
 // (ADMIN only): reading needs payroll.read, writing payroll.manage.
 //
 //	GET    /api/v1/salary-components        list the pay rules
-//	POST   /api/v1/salary-components        add a rule (meal allowance or bonus tier)
+//	POST   /api/v1/salary-components        add a rule (meal, attendance, target, overtime)
 //	PATCH  /api/v1/salary-components/:id    change its target / amount
 //	DELETE /api/v1/salary-components/:id    delete (soft)
+//
+//	GET    /api/v1/payroll-settings         daily target and overtime start/block (defaults until saved)
+//	PUT    /api/v1/payroll-settings         save them
 //
 //	GET    /api/v1/payrolls                 list saved runs (driver_id + pagination)
 //	GET    /api/v1/payrolls?view=preview    what a run would pay (driver_id, date_from, date_to)
@@ -24,6 +27,10 @@ func (h *Handler) RegisterRoutes(r fiber.Router) {
 	sc.Post("/", write, h.createComponent)
 	sc.Patch("/:id", write, h.updateComponent)
 	sc.Delete("/:id", write, h.deleteComponent)
+
+	ps := r.Group("/payroll-settings")
+	ps.Get("/", read, h.getSetting)
+	ps.Put("/", write, h.saveSetting)
 
 	g := r.Group("/payrolls")
 	g.Get("/", read, h.list)

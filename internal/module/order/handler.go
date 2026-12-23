@@ -100,3 +100,19 @@ func (h *Handler) create(c fiber.Ctx) error {
 	}
 	return response.Created(c, out)
 }
+
+func (h *Handler) createCashier(c fiber.Ctx) error {
+	var in CreateCashierOrderInput
+	if err := c.Bind().Body(&in); err != nil {
+		return err
+	}
+	caller, err := h.caller(c)
+	if err != nil {
+		return err
+	}
+	out, err := h.svc.CreateCashier(c.Context(), caller, in)
+	if err != nil {
+		return err
+	}
+	return response.Created(c, out)
+}
